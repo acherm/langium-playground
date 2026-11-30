@@ -28,8 +28,8 @@ await test('the AST types are those of a generated ast.ts: interfaces, guards, c
     assert.match(g.astSource, /export interface Card extends langium\.AstNode \{\n    readonly \$container: Game;\n    readonly \$type: 'Card';\n    effect: Effect;\n    name: string;\n\}/);
     assert.match(g.astSource, /export function isMove\(item: unknown\): item is Move/);
     assert.match(g.astSource, /export type Effect = Drop \| Move \| Pass \| Swap;/);
-    assert.match(g.astSource, /export type MiniChunoAstType = \{\n    Card: Card\n    Deck: Deck/);
-    assert.deepEqual(g.types.map(t => t.name), ['Game', 'Deck', 'DeckEntry', 'Card', 'Move', 'Pass', 'Swap', 'Drop']);
+    assert.match(g.astSource, /export type MiniChunoAstType = \{\n    Card: Card\n    Constant: Constant\n    Deck: Deck/);
+    assert.deepEqual(g.types.map(t => t.name), ['Game', 'Param', 'Deck', 'DeckEntry', 'Card', 'Move', 'Pass', 'Swap', 'Drop', 'Constant', 'ParamRef']);
     assert.deepEqual(g.types[0].properties.find(p => p.name === 'cards'), { name: 'cards', array: true, optional: false });
 });
 

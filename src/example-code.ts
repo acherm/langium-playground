@@ -59,7 +59,8 @@ export function generateJavaScript(model: Model, filePath: string, destination: 
 `;
 
 export const CHUNO_VALIDATOR = `import type { ValidationAcceptor, ValidationChecks } from 'langium';
-import type { DeckEntry, Game, MiniChunoAstType, Move } from './generated/ast.js';
+import { isConstant, isMove } from './generated/ast.js';
+import type { DeckEntry, Game, MiniChunoAstType, Move, Param, Value } from './generated/ast.js';
 import type { MiniChunoServices } from './mini-chuno-module.js';
 
 /**
@@ -71,9 +72,17 @@ export function registerValidationChecks(services: MiniChunoServices) {
     const checks: ValidationChecks<MiniChunoAstType> = {
         Move: validator.checkMove,
         DeckEntry: validator.checkDeckEntry,
-        Game: validator.checkCardNames
+        Param: validator.checkParam,
+        Game: [validator.checkCardNames, validator.checkParamsAreUsed]
     };
     registry.register(checks, validator);
+}
+
+/** The smallest and the largest number a value can be: itself, or the bounds of its parameter. */
+function bounds(value: Value): [number, number] {
+    if (isConstant(value)) return [value.value, value.value];
+    const param = value.param.ref;
+    return param ? [param.min, param.max] : [1, 1];
 }
 
 /**
@@ -83,18 +92,40 @@ export class MiniChunoValidator {
 
     /** \`move 0\` is not a move; \`move 4\` is too strong. */
     checkMove(move: Move, accept: ValidationAcceptor): void {
-        if (move.count === 0) {
+        const [min, max] = bounds(move.count);
+        if (min === 0) {
             accept('error', 'A card must move at least once.', { node: move, property: 'count' });
         }
-        if (move.count >= 4) {
+        if (max >= 4) {
             accept('warning', 'With 4 moves in a row, the first card can win the game.', { node: move, property: 'count' });
         }
     }
 
-    /** \`0 x Skip\` puts nothing in the deck. */
+    /** \`0 x Skip\` puts nothing in the deck. A parameter may be 0: the card is then left out. */
     checkDeckEntry(entry: DeckEntry, accept: ValidationAcceptor): void {
-        if (entry.count === 0) {
+        if (isConstant(entry.count) && entry.count.value === 0) {
             accept('error', 'A deck entry needs at least one card.', { node: entry, property: 'count' });
+        }
+    }
+
+    /** \`param n : 5..2 = 3\` has no value; \`param n : 0..8 = 9\` has a default it does not allow. */
+    checkParam(param: Param, accept: ValidationAcceptor): void {
+        if (param.min > param.max) {
+            accept('error', \`The range of '\${param.name}' is empty.\`, { node: param, property: 'max' });
+        } else if (param.default < param.min || param.default > param.max) {
+            accept('error', \`The default value of '\${param.name}' is not between \${param.min} and \${param.max}.\`, { node: param, property: 'default' });
+        }
+    }
+
+    /** A parameter that no number refers to changes nothing. */
+    checkParamsAreUsed(game: Game, accept: ValidationAcceptor): void {
+        const values = [...game.deck.entries.map(entry => entry.count),
+                        ...game.cards.map(card => card.effect).filter(isMove).map(move => move.count)];
+        const used = new Set(values.map(value => isConstant(value) ? undefined : value.param.ref));
+        for (const param of game.params) {
+            if (!used.has(param)) {
+                accept('warning', \`Parameter '\${param.name}' is never used.\`, { node: param, property: 'name' });
+            }
         }
     }
 
@@ -114,12 +145,17 @@ export class MiniChunoValidator {
 export const CHUNO_GENERATOR = `// Model-to-text transformation: a MiniChuno program -> the rules of the game in plain English
 // (what one would give to a human player, or to an LLM).
 import { expandToString } from 'langium/generate';
-import { isDrop, isMove, isPass, type Card, type Game } from '../language/generated/ast.js';
+import { isConstant, isDrop, isMove, isPass, type Card, type Game, type Value } from '../language/generated/ast.js';
+
+/** A number as the rules say it: 8, or <fours> when a parameter leaves it open. */
+function text(value: Value): string {
+    return isConstant(value) ? String(value.value) : \`<\${value.param.ref!.name}>\`;
+}
 
 /** What a card does, in English. */
 export function describe(card: Card): string {
     if (isMove(card.effect)) {
-        return card.effect.count === 1 ? 'play 1 move' : \`play \${card.effect.count} moves in a row\`;
+        return text(card.effect.count) === '1' ? 'play 1 move' : \`play \${text(card.effect.count)} moves in a row\`;
     }
     if (isPass(card.effect)) return 'lose the turn';
     if (isDrop(card.effect)) return 'put back up to 2 captured pieces';
@@ -127,13 +163,18 @@ export function describe(card: Card): string {
 }
 
 export function toRulesText(game: Game): string {
-    const total = game.deck.entries.reduce((sum, entry) => sum + entry.count, 0);
-    const deck = game.deck.entries.map(entry => \`\${entry.count} \${entry.card.ref!.name}\`).join(', ');
+    const open = game.params.length > 0;        // some numbers are left open: several games
+    const total = game.deck.entries.reduce((sum, entry) => sum + (isConstant(entry.count) ? entry.count.value : 0), 0);
+    const deck = game.deck.entries.map(entry => \`\${text(entry.count)} \${entry.card.ref!.name}\`).join(', ');
+    const params = game.params.map(param =>
+        \`- <\${param.name}>: from \${param.min} to \${param.max} (\${param.default} if nothing is chosen).\`);
     return expandToString\`
         \${game.name}
 
+        \${open ? 'This description covers several games. Some numbers are chosen before the game starts:' : undefined}
+        \${open ? params.join('\\n') + '\\n' : undefined}
         Two players play chess on a standard board, with all the classical moves.
-        The deck has \${total} cards, shuffled: \${deck}.
+        \${open ? \`The deck is shuffled: \${deck}.\` : \`The deck has \${total} cards, shuffled: \${deck}.\`}
         On your turn you draw one card and apply it:
         \${game.cards.map(card => \`- \${card.name}: you \${describe(card)}.\`).join('\\n')}
 

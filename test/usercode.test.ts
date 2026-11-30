@@ -50,13 +50,32 @@ await test('Chess-Uno: the generator returns the rules in English, with the type
         const r = await analyzeProgram(p.text, p.name);
         assert.equal(r.generated, 'ok', p.name);
         assert.deepEqual(r.output!.files, []);
-        assert.match(r.output!.result!, /^\w+\n\nTwo players play chess/);
+        assert.match(r.output!.result!, /^\w+\n\n(This description covers several games[^]*?\n\n)?Two players play chess/);
     }
     const video = await analyzeProgram(chuno.programs[0].text);
     assert.match(video.output!.result!, /The deck has 56 cards, shuffled: 8 One, 8 Two/);
     assert.match(video.output!.result!, /- Four: you play 4 moves in a row\.\n- Skip: you lose the turn\./);
     assert.match(video.output!.result!, /A move that gives check ends your series/);
     assert.equal(brief(video.problems).length, 1);      // the warning on move 4 does not stop the generator
+});
+
+await test('Chess-Uno: a number left open is a parameter, checked by the validator and named by the generator', async () => {
+    await analyzeGrammar(chuno.grammar, chuno);
+    const open = await analyzeProgram(chuno.programs.find(p => p.name === 'open.chuno')!.text);
+    assert.deepEqual(brief(open.problems), ['19:21 warning validation: With 4 moves in a row, the first card can win the game.']);
+    assert.match(open.output!.result!, /Some numbers are chosen before the game starts:\n- <fours>: from 0 to 8 \(8 if nothing is chosen\)\.\n- <speed>: from 1 to 3 \(2 if nothing is chosen\)\.\n\nTwo players/);
+    assert.match(open.output!.result!, /The deck is shuffled: 8 One, 8 Two, 8 Three, <fours> Four, 6 Blitz/);
+    assert.match(open.output!.result!, /- Blitz: you play <speed> moves in a row\./);
+    const bad = await analyzeProgram('game G\nparam a : 5..2 = 3\nparam b : 0..8 = 9\nparam c : 0..3 = 1\ndeck { a x A b x A }\ncard A : move c\nwin by checkmate\n');
+    assert.deepEqual(brief(bad.problems), [
+        "2:14 error validation: The range of 'a' is empty.",
+        "3:18 error validation: The default value of 'b' is not between 0 and 8.",
+        '6:15 error validation: A card must move at least once.',
+    ]);
+    const unused = await analyzeProgram('game G\nparam a : 0..8 = 8\ndeck { 1 x A }\ncard A : pass\nwin by checkmate\n');
+    assert.deepEqual(brief(unused.problems), ["2:7 warning validation: Parameter 'a' is never used."]);
+    const unknown = await analyzeProgram('game G\ndeck { a x A }\ncard A : pass\nwin by checkmate\n');
+    assert.match(brief(unknown.problems)[0], /Could not resolve reference to Param named 'a'/);
 });
 
 await test('no code: nothing changes, and no generator is reported', async () => {

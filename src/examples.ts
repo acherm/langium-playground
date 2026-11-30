@@ -48,8 +48,8 @@ export const EXAMPLES: Example[] = [
     }
 ];
 
-// Chess-Uno (MiniChuno): chess where each turn starts with a card. Four programs: three games of
-// the family, and one that the grammar must reject.
+// Chess-Uno (MiniChuno): chess where each turn starts with a card. Five programs: three games of
+// the family, one program that leaves two numbers open (27 games), and one that the grammar must reject.
 EXAMPLES.push({
     name: 'Chess-Uno',
     grammar: String.raw`grammar MiniChuno
@@ -60,29 +60,38 @@ EXAMPLES.push({
 //   2. what each card does
 //   3. how the game is won
 //   4. what a check does to a series of moves
+// A number may be left open: a named parameter, with a range and a default value.
 
 entry Game:
     'game' name=ID
+    params+=Param*
     deck=Deck
     cards+=Card+
     'win' 'by' win=('checkmate' | 'capture')
     ('check' check=('ends' | 'continues') 'series')?;
 
+Param:
+    'param' name=ID ':' min=INT '..' max=INT '=' default=INT;
+
 Deck:
     'deck' '{' entries+=DeckEntry+ '}';
 
 DeckEntry:
-    count=INT 'x' card=[Card:ID];
+    count=Value 'x' card=[Card:ID];
 
 Card:
     'card' name=ID ':' effect=Effect;
 
 Effect: Move | Pass | Swap | Drop;
 
-Move: 'move' count=INT;        // play ${'`'}count${'`'} chess moves in a row
+Move: 'move' count=Value;      // play ${'`'}count${'`'} chess moves in a row
 Pass: {infer Pass} 'pass';     // lose the turn
 Swap: {infer Swap} 'swap';     // the two players swap colours
 Drop: {infer Drop} 'drop';     // put two captured pieces back on the board
+
+Value: Constant | ParamRef;    // a number: written here, or left open
+Constant: value=INT;
+ParamRef: param=[Param:ID];
 
 hidden terminal WS: /\s+/;
 terminal ID: /[_a-zA-Z][\w_]*/;
@@ -149,6 +158,36 @@ card Nap   : pass
 
 win by capture
 check continues series
+`,
+        },
+        {
+            name: 'open.chuno',
+            text: `// A family: one program, 27 games. Two numbers are left open.
+// With the default values, it is the game of the video plus six Blitz cards.
+
+game OpenChessUno
+
+param fours : 0..8 = 8      // how many Four cards are in the deck
+param speed : 1..3 = 2      // how many moves a Blitz card gives
+
+deck {
+    8 x One     8 x Two      8 x Three
+    fours x Four
+    6 x Blitz
+    8 x Skip    8 x Reverse  8 x DrawTwo
+}
+
+card One     : move 1
+card Two     : move 2
+card Three   : move 3
+card Four    : move 4
+card Blitz   : move speed
+card Skip    : pass
+card Reverse : swap
+card DrawTwo : drop
+
+win by checkmate
+check ends series
 `,
         },
         {
